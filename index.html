@@ -456,7 +456,7 @@ function scDestinoListo(){
 function escanearLote(){
   if (!S.dest) { showErr('Elige primero dónde se repone'); return; }
   SC = { items:{}, order:[], byId:{}, nid:0, q:Promise.resolve(), last:'', lastT:0, msg:'', toastT:null, lastIt:null };
-  $('ovbox').innerHTML = '<div class="scsticky"><div class="row"><b>Escaneando artículos</b><button class="sm" onclick="scListo()">Listo</button></div><div id="scbar" class="scbar"></div></div>'+
+  $('ovbox').innerHTML = '<div class="scsticky"><div class="row" style="gap:10px;align-items:stretch"><div id="scbar" class="scbar" style="flex:1;margin-top:0"></div><button class="sm" onclick="scListo()">Listo</button></div></div>'+
     '<div id="scotros"></div>'+
     '<div style="position:relative;margin-top:10px"><div id="reader"></div><div id="sctoast" class="sctoast"></div></div>'+
     '<div id="scanmsg" class="mut" style="margin:8px 0">Apunta al código de barras de la etiqueta. Cada lectura suma 1 unidad. Cambia el destino arriba cuando lo necesites.</div>'+

@@ -863,8 +863,7 @@ function vCierre(){
   }
   else if (d.sala > 0) h += photoInput('fexh', 'Foto de la exhibición final');
   else h += '<div class="info">Esta guía fue entera a bodega. No se pide foto de exhibición.</div>';
-  h += '<label>Tallas pendientes</label><div class="chips" id="chips">'+TALLAS.map(function(t){ return '<span onclick="tog(this,\''+t+'\')">'+t+'</span>'; }).join('')+'</div>'+
-    '<label class="chk"><input type="checkbox" id="mues" style="width:auto"> Verifiqué físicamente una muestra</label>'+
+  h += '<label class="chk"><input type="checkbox" id="mues" style="width:auto"> Verifiqué físicamente una muestra</label>'+
     '<div id="matr"></div><button class="p" onclick="cerrar()">Cerrar reposición</button><button class="s" onclick="vRegistrar()">Volver</button>';
   $('app').innerHTML = h;
 }

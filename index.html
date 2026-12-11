@@ -69,6 +69,13 @@
   .el { display:grid; grid-template-columns:1.2fr .8fr .8fr auto; gap:8px; margin:10px 0; padding:10px; border:1px solid var(--line); border-radius:var(--r); background:#fff; }
   .el .full { grid-column:1/-1; } .el input { font-size:15px; height:44px; padding:0 10px; min-width:0; }
   table { width:100%; border-collapse:collapse; font-size:13px; } td, th { padding:7px 4px; border-bottom:1px solid var(--line); text-align:left; }
+  .scsticky { position:sticky; top:0; background:#fff; z-index:3; padding-bottom:4px; }
+  .scbar { margin-top:10px; padding:10px 12px; border-radius:12px; background:var(--navy); color:#fff; } .scbar.b { background:#475569; }
+  .scbar small { display:block; font-size:11px; opacity:.85; text-transform:uppercase; letter-spacing:.04em; }
+  .scbar select { width:100%; margin-top:4px; font-size:17px; font-weight:700; background:#fff; color:var(--navy); border:0; border-radius:8px; padding:8px 10px; }
+  .sctoast { position:absolute; left:8px; right:8px; bottom:8px; padding:10px 12px; border-radius:10px; background:#0B2342f2; color:#fff; font-weight:700; font-size:15px; text-align:center; opacity:0; transform:translateY(6px); transition:opacity .18s, transform .18s; pointer-events:none; }
+  .sctoast.on { opacity:1; transform:none; } .sctoast.big { font-size:20px; padding:16px 12px; bottom:auto; top:45%; }
+  .sch { display:flex; justify-content:space-between; margin:10px 2px 4px; color:var(--navy); font-size:14px; }
   #ov { display:none; position:fixed; inset:0; background:#0B2342d9; z-index:20; padding:16px; overflow:auto; backdrop-filter:blur(3px); }
   #ov .box { max-width:480px; margin:0 auto; background:#fff; border-radius:18px; padding:16px; }
   #reader { width:100%; min-height:200px; background:var(--soft); border-radius:12px; overflow:hidden; }
@@ -402,16 +409,60 @@ function usarOtro(){
   S.otros = S.otros || []; if (S.otros.indexOf(nombre) < 0) S.otros.push(nombre);
   S.dest = { tipo:'SALA', qr:nombre, label:nombre }; vRegistrar();
 }
-/* ---------- Escaneo en lote: cada lectura suma 1 unidad al destino activo ---------- */
+/* ---------- Escaneo en lote: cada lectura suma 1 unidad al destino activo; el destino se cambia sin salir de la cámara ---------- */
 var SC = null;
+function scDKey(d){ return d.tipo==='BODEGA' ? 'BODEGA' : d.qr; }
+function scDLabel(d){ return d.tipo==='BODEGA' ? 'Bodega' : d.label; }
+function scBar(){
+  var el = $('scbar'); if (!el) return;
+  el.className = 'scbar' + (S.dest && S.dest.tipo==='BODEGA' ? ' b' : '');
+  el.innerHTML = '<small>Escaneando para</small><select id="scsel" onchange="scCambiar(this.value)">'+destOpts(S.dest).replace('<option value="">Elegir…</option>','')+'</select>';
+}
+function scToast(txt, grande){
+  var el = $('sctoast'); if (!el || !SC) return;
+  el.textContent = txt; el.className = 'sctoast on' + (grande ? ' big' : '');
+  if (SC.toastT) clearTimeout(SC.toastT);
+  SC.toastT = setTimeout(function(){ var e = $('sctoast'); if (e) e.className = 'sctoast'; }, grande ? 2200 : 1500);
+}
+function scCambiar(v){
+  if (!SC) return;
+  if (!v) { scBar(); return; }
+  if (v === '__otros') {
+    $('scotros').innerHTML = '<div class="card"><label>Tipo de lugar</label><select id="scotipo">'+TIPOS_OTRO.map(function(x){ return '<option>'+x+'</option>'; }).join('')+'</select>'+
+      '<label>Número o detalle (ej: 1, 2, entrada)</label><input id="sconum" placeholder="1">'+
+      '<div class="row" style="gap:8px"><button class="p" onclick="scUsarOtro()">Usar este lugar</button><button class="s" onclick="scOtrosCerrar()">Cancelar</button></div></div>';
+    scBar(); return;
+  }
+  S.dest = v === 'BODEGA' ? { tipo:'BODEGA' } : { tipo:'SALA', qr:v, label:v };
+  scDestinoListo();
+}
+function scOtrosCerrar(){ if ($('scotros')) $('scotros').innerHTML = ''; }
+function scUsarOtro(){
+  var t = $('scotipo').value, n = $('sconum').value.replace(/\s+/g,' ').trim();
+  var nombre = (t === 'Otro' ? n : (t+' '+n).trim());
+  if (!nombre) { $('scanmsg').textContent = 'Escribe el número o detalle del lugar'; return; }
+  S.otros = S.otros || []; if (S.otros.indexOf(nombre) < 0) S.otros.push(nombre);
+  S.dest = { tipo:'SALA', qr:nombre, label:nombre };
+  scOtrosCerrar(); scDestinoListo();
+}
+function scDestinoListo(){
+  SC.last = ''; SC.lastT = 0; SC.msg = '';
+  scBar(); scRender();
+  scToast('Ahora: '+scDLabel(S.dest), true);
+  try { if (navigator.vibrate) navigator.vibrate([40,60,40]); } catch(e) {}
+  var s = $('scsel'); if (s) s.blur();
+}
 function escanearLote(){
   if (!S.dest) { showErr('Elige primero dónde se repone'); return; }
-  SC = { items:{}, order:[], q:Promise.resolve(), last:'', lastT:0, msg:'' };
-  $('ovbox').innerHTML = '<div class="row"><b>Escaneando · '+(S.dest.tipo==='BODEGA'?'Bodega':esc(S.dest.label))+'</b><button class="sm" onclick="scListo()">Listo</button></div>'+
-    '<div id="reader" style="margin-top:10px"></div><div id="scanmsg" class="mut" style="margin:8px 0">Apunta al código de barras de la etiqueta. Cada lectura suma 1 unidad.</div>'+
+  SC = { items:{}, order:[], byId:{}, nid:0, q:Promise.resolve(), last:'', lastT:0, msg:'', toastT:null, lastIt:null };
+  $('ovbox').innerHTML = '<div class="scsticky"><div class="row"><b>Escaneando artículos</b><button class="sm" onclick="scListo()">Listo</button></div><div id="scbar" class="scbar"></div></div>'+
+    '<div id="scotros"></div>'+
+    '<div style="position:relative;margin-top:10px"><div id="reader"></div><div id="sctoast" class="sctoast"></div></div>'+
+    '<div id="scanmsg" class="mut" style="margin:8px 0">Apunta al código de barras de la etiqueta. Cada lectura suma 1 unidad. Cambia el destino arriba cuando lo necesites.</div>'+
     '<div id="scalert"></div><div id="sclist"></div>'+
     '<label>Si no lee, escribe el código</label><div class="row"><input id="manual" placeholder="Código del artículo"><button class="sm" id="manualok">Sumar</button></div>';
   $('ov').style.display = 'block';
+  scBar();
   $('manualok').onclick = function(){ var v = $('manual').value; $('manual').value = ''; SC.lastT = 0; scCode(v); };
   var h = nuevoLector('reader');
   if (!h) { $('scanmsg').textContent = 'La cámara no está disponible. Escribe el código.'; return; }
@@ -419,39 +470,45 @@ function escanearLote(){
   h.start({ facingMode:'environment' }, CAMCFG, function(txt){ scCode(txt); }, function(){})
     .catch(function(){ $('scanmsg').textContent = 'No se pudo abrir la cámara. Escribe el código.'; S.scanner = null; });
 }
+function scNombre(it){ return (it.producto || it.ean) + (it.talla ? ' · '+it.talla : ''); }
 function scCode(raw){
   if (!SC) return;
   var code = String(raw||'').trim().toUpperCase().replace(/\s+/g,''); if (!code) return;
   var now = Date.now();
   if (code === SC.last && now - SC.lastT < 2500) { SC.lastT = now; return; }
   SC.last = code; SC.lastT = now; beep();
-  var it = SC.items[code];
-  if (!it) { var pp = pendPorCodigo(code); it = SC.items[code] = { ean:code, producto:pp?pp.descripcion:'', talla:pp?(pp.talla||''):'', n:0, ids:[], aviso:'', pend:0, error:'' }; SC.order.unshift(code); }
-  else { SC.order.splice(SC.order.indexOf(code), 1); SC.order.unshift(code); }
-  it.n++; it.pend++; it.error = '';
-  SC.msg = it.n > 1 ? 'Ya habías escaneado '+code+': van '+it.n+'. Si fue un error, toca «−1».' : '';
+  var dest = S.dest, key = scDKey(dest)+'|'+code;
+  var it = SC.items[key];
+  if (!it) { var pp = pendPorCodigo(code); it = SC.items[key] = { id:++SC.nid, key:key, dest:dest, ean:code, producto:pp?pp.descripcion:'', talla:pp?(pp.talla||''):'', n:0, ids:[], aviso:'', pend:0, error:'' }; SC.byId[it.id] = it; SC.order.unshift(key); }
+  else { SC.order.splice(SC.order.indexOf(key), 1); SC.order.unshift(key); }
+  it.n++; it.pend++; it.error = ''; SC.lastIt = it;
+  SC.msg = it.n > 1 ? 'Ya habías escaneado '+code+' aquí: van '+it.n+'. Si fue un error, toca «−1».' : '';
+  scToast('✓ '+scNombre(it)+' (van '+it.n+')');
   scRender();
-  var dest = S.dest;
   SC.q = SC.q.then(function(){ return call('addLinea', { recepcion_id:S.rec.id, destino:dest.tipo, mueble:dest.qr || '', ean:code, producto:'', talla:'', unidades:1 }, false, true); })
-    .then(function(r){ it.pend--; it.ids.push(r.id); if (r.aviso) it.aviso = r.aviso; if (r.producto) { it.producto = r.producto; it.talla = r.talla || it.talla; } scRender(); })
+    .then(function(r){ it.pend--; it.ids.push(r.id); if (r.aviso) it.aviso = r.aviso; if (r.producto) { it.producto = r.producto; it.talla = r.talla || it.talla; if (SC.lastIt === it) scToast('✓ '+scNombre(it)+' (van '+it.n+')'); } scRender(); })
     .catch(function(e){ it.pend--; it.n--; it.error = e.message; scRender(); });
 }
-function scMenos(code){
-  var it = SC && SC.items[code]; if (!it || it.n < 1) return;
+function scMenos(id){
+  var it = SC && SC.byId[id]; if (!it || it.n < 1) return;
   it.n--; SC.msg = ''; it.aviso = '';
   scRender();
-  SC.q = SC.q.then(function(){ var id = it.ids.pop(); if (id) return call('delLinea', { recepcion_id:S.rec.id, id:id }, false, true); })
+  SC.q = SC.q.then(function(){ var lid = it.ids.pop(); if (lid) return call('delLinea', { recepcion_id:S.rec.id, id:lid }, false, true); })
     .catch(function(e){ it.error = e.message; scRender(); });
 }
 function scRender(){
   if (!SC || !$('sclist')) return;
   $('scalert').innerHTML = SC.msg ? '<div class="warnb">'+esc(SC.msg)+'</div>' : '';
-  var tot = 0; SC.order.forEach(function(k){ tot += SC.items[k].n; });
+  var vis = SC.order.filter(function(k){ return SC.items[k].n > 0 || SC.items[k].error; });
+  var tot = 0, grupos = [], gi = {};
+  vis.forEach(function(k){ var it = SC.items[k]; tot += it.n; var dk = scDKey(it.dest);
+    if (!gi[dk]) { gi[dk] = { label:scDLabel(it.dest), n:0, its:[] }; grupos.push(gi[dk]); }
+    gi[dk].n += it.n; gi[dk].its.push(it); });
+  var carta = function(it){ return '<div class="card row"><div><b>'+esc(scNombre(it))+'</b><div class="mut">'+esc(it.ean)+(it.pend?' · guardando…':'')+'</div>'+
+      (it.aviso?'<div class="mut" style="color:var(--warn);font-weight:600">'+esc(it.aviso)+'</div>':'')+(it.error?'<div class="mut" style="color:var(--bad);font-weight:600">'+esc(it.error)+'</div>':'')+'</div>'+
+      '<div class="row" style="gap:10px"><b style="font-size:20px">×'+it.n+'</b><button class="sm" onclick="scMenos('+it.id+')">−1</button></div></div>'; };
   $('sclist').innerHTML = '<div class="bh"><span>Escaneado en esta sesión</span><span>'+tot+' un.</span></div>'+
-    SC.order.filter(function(k){ return SC.items[k].n > 0 || SC.items[k].error; }).map(function(k){ var it = SC.items[k];
-      return '<div class="card row"><div><b>'+esc(it.producto || it.ean)+(it.talla?' · '+esc(it.talla):'')+'</b><div class="mut">'+esc(it.ean)+(it.pend?' · guardando…':'')+'</div>'+
-        (it.aviso?'<div class="mut" style="color:var(--warn);font-weight:600">'+esc(it.aviso)+'</div>':'')+(it.error?'<div class="mut" style="color:var(--bad);font-weight:600">'+esc(it.error)+'</div>':'')+'</div>'+
-        '<div class="row" style="gap:10px"><b style="font-size:20px">×'+it.n+'</b><button class="sm" onclick="scMenos(\''+esc(it.ean)+'\')">−1</button></div></div>'; }).join('');
+    grupos.map(function(g){ return (grupos.length > 1 ? '<div class="sch"><b>'+esc(g.label)+'</b><span>'+g.n+' un.</span></div>' : '')+g.its.map(carta).join(''); }).join('');
 }
 function scListo(){
   var q = SC ? SC.q : Promise.resolve(); busy(true);

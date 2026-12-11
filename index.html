@@ -266,15 +266,16 @@ function doLogin(){
   S.tienda = $('t').value; S.pin = $('pin').value;
   call('login', {}).then(function(t){
     S.nombre = t.nombre; $('sub').textContent = t.nombre; $('out').style.display = 'block';
-    return call('listas', {}, true);
-  }).then(function(l){ S.listas = l; vInicio(); })
+    if (t.listas && t.guias) { S.listas = t.listas; vInicio(t.guias); return; }
+    return call('listas', {}, true).then(function(l){ S.listas = l; vInicio(); });
+  })
   .catch(function(e){ S.tienda = null; S.pin = null; showErr(e.message); });
 }
 
 /* ---------- Inicio ---------- */
-function vInicio(){
+function vInicio(pre){
   S.rec = null; S.dest = null; S.tallas = [];
-  call('inicio', {}).then(function(rs){
+  (pre ? Promise.resolve(pre) : call('inicio', {})).then(function(rs){
     var h = '<h2>Guías de hoy</h2><div id="err"></div>';
     if(!rs.length) h += '<p class="mut">Aún no hay guías registradas.</p>';
     rs.forEach(function(r){

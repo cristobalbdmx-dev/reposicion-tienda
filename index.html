@@ -77,6 +77,7 @@
   .cm { padding:0; } .card.cm, .dt2 .cm { padding:0 14px; } .mr { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid var(--line); } .mr:last-child { border-bottom:0; } .mr b { font-size:14px; } .mr .mut { font-size:12px; }
   details.dt2 { padding:0; } details.dt2 summary { padding:14px; cursor:pointer; font-weight:700; color:var(--navy); font-size:14px; } details.dt2 .cm { padding:0 14px 6px; }
   .tap { cursor:pointer; } .tap:active { background:#F4F6FA; } .chev { font-size:26px; color:var(--mut); line-height:1; }
+  .vr { padding:9px 12px; border-radius:10px; margin:6px 0; font-size:14px; font-weight:600; background:var(--soft); color:var(--mut); } .vr.ok { background:var(--okbg); color:var(--ok); } .vr.w { background:var(--warnbg); color:var(--warn); } .vr.r { background:var(--badbg); color:var(--bad); }
   .scsticky { position:sticky; top:0; background:#fff; z-index:3; padding-bottom:4px; }
   .scbar { margin-top:10px; padding:10px 12px; border-radius:12px; background:var(--navy); color:#fff; } .scbar.b { background:#475569; }
   .scbar small { display:block; font-size:11px; opacity:.85; text-transform:uppercase; letter-spacing:.04em; }
@@ -214,6 +215,7 @@ function photoPicked(id, ia){
     st.className = 'hint '+(aviso ? 'w' : 'ok'); st.textContent = aviso || (ia ? 'Se ve nítida. La IA podrá leerla.' : 'Foto guardada.');
     URL.revokeObjectURL(url);
     if (id === 'fguia' && $('iacab')) leerCabecera();
+    if (/^fpack\d+$/.test(id) && $('llverd')) leerPacking(id);
   };
   img.onerror = function(){ st.className = 'hint w'; st.textContent = 'No se pudo leer la foto. Intenta otra vez.'; };
   img.src = url;
@@ -304,35 +306,93 @@ function masPack(){
 }
 function packFotos(){ return Object.keys(PHOTOS).filter(function(k){ return /^fpack\d+$/.test(k); }).sort().map(function(k){ return PHOTOS[k]; }); }
 function vLlegada(){
-  PHOTOS = {}; S.nPack = 1; S.cab = {};
+  PHOTOS = {}; S.nPack = 1; S.cab = {}; S.cabOk = {}; S.pk = {}; S.verd = { err:[], av:[] };
   $('app').innerHTML = stepper(1)+'<h2>Llegó mercadería</h2><div id="err"></div>'+
     photoInput('fguia', '1. Foto de la guía de despacho', true, 'Tómala primero y la IA completa folio, unidades y bultos. Si prefieres, escríbelos a mano.')+
     '<div class="hint" id="iacab"></div>'+
-    '<label>N° de folio de la guía</label><input id="folio" inputmode="numeric"><div class="hint" id="iacab_folio"></div>'+
-    '<label>Unidades totales de la guía</label><input id="ug" inputmode="numeric"><div class="hint" id="iacab_ug"></div>'+
-    '<label>N° de bultos (opcional)</label><input id="bul" inputmode="numeric"><div class="hint" id="iacab_bul"></div>'+
+    '<label>N° de folio de la guía</label><input id="folio" inputmode="numeric" oninput="cabEdit(\'folio\')"><div class="hint" id="iacab_folio"></div>'+
+    '<label>Unidades totales de la guía</label><input id="ug" inputmode="numeric" oninput="cabEdit(\'ug\')"><div class="hint" id="iacab_ug"></div>'+
+    '<label>N° de bultos (opcional)</label><input id="bul" inputmode="numeric" oninput="cabEdit(\'bul\')"><div class="hint" id="iacab_bul"></div>'+
     photoInput('fpack0', '2. Foto del packing list', true, 'La hoja que detalla los bultos (N° PTL) y qué trae cada uno.')+
-    '<div id="packs"></div><button class="s" id="masp" onclick="masPack()">Agregar otra hoja del packing list</button>'+
+    '<div id="packs"></div><button class="s" id="masp" onclick="masPack()">Agregar otra hoja del packing list</button>'+'<div id="llverd"></div>'+
     '<div class="mut" style="margin-top:10px">La hora de llegada se registra sola al guardar.</div>'+
     '<button class="p" onclick="doLlegada()">Registrar llegada</button><button class="s" onclick="vInicio()">Volver</button>';
 }
 var CABF = [['folio','folio'],['ug','unidades'],['bul','bultos']];
+function cabHint(id, cls, txt, btn){ var h = $('iacab_'+id); if (!h) return; h.className = 'hint '+cls; h.innerHTML = esc(txt)+(btn ? ' <button class="sm" onclick="cabOk(\''+id+'\')">Está correcto</button>' : ''); }
+function cabOk(id){ S.cabOk[id] = true; cabHint(id, 'ok', 'Confirmado ✓'); llVeredicto(); }
+function cabEdit(id){
+  var v = $(id).value.trim();
+  if (S.cab[id] && v === S.cab[id]) { llVeredicto(); return; }
+  S.cabOk[id] = true;
+  if (S.cab[id]) cabHint(id, 'ok', 'Corregido por ti ✓'); else cabHint(id, '', '');
+  llVeredicto();
+}
 // Rellena solo los campos vacíos (o que siguen con lo que puso la IA antes); nunca pisa lo que la persona escribió.
+// Lo que lee la IA queda en ámbar hasta que la persona lo confirme o lo corrija. Un dato dudoso no se rellena.
 function leerCabecera(){
   var st = $('iacab'); if (!st || !PHOTOS.fguia) return;
   st.className = 'hint'; st.textContent = 'Leyendo la guía con IA…';
   var foto = PHOTOS.fguia;
   call('guiaLeerCabecera', { foto:foto }).then(function(r){
     if (PHOTOS.fguia !== foto || !$('iacab')) return;
-    var n = 0;
+    var n = 0, dud = 0;
     CABF.forEach(function(p){
-      var el = $(p[0]), v = r[p[1]] || '', prev = S.cab[p[0]];
+      var id = p[0], el = $(id), v = r[p[1]] || '', prev = S.cab[id];
+      if ((r.dudas || []).indexOf(p[1]) >= 0) { dud++; if (el.value.trim() === '') cabHint(id, 'w', 'La IA no estuvo segura de este dato. Escríbelo mirando la guía.'); return; }
       if (!v) return;
-      if (el.value.trim() === '' || (prev && el.value === prev)) { el.value = v; S.cab[p[0]] = v; n++; $('iacab_'+p[0]).className = 'hint w'; $('iacab_'+p[0]).textContent = 'Leído de la foto. Revísalo con la guía.'; }
+      if (el.value.trim() === '' || (prev && el.value === prev)) { el.value = v; S.cab[id] = v; S.cabOk[id] = false; n++; cabHint(id, 'w', 'Leído por la IA. Compáralo con la guía y confirma.', true); }
     });
-    st.className = 'hint '+(n ? 'ok' : 'w');
-    st.textContent = n ? 'La IA completó '+n+' dato'+(n>1?'s':'')+'. Compáralos con la guía y corrige si hace falta.' : 'La IA no pudo leer datos claros. Escríbelos a mano o toma otra foto.';
+    st.className = 'hint '+(n && !dud ? 'ok' : 'w');
+    st.textContent = n ? 'La IA completó '+n+' dato'+(n>1?'s':'')+(dud ? ' y dudó de '+dud : '')+'. Compáralos con la guía y toca «Está correcto» en cada uno.' : (dud ? 'La IA no estuvo segura de los datos. Escríbelos mirando la guía.' : 'La IA no pudo leer datos claros. Escríbelos a mano o toma otra foto.');
+    llVeredicto();
   }).catch(function(e){ if ($('iacab')) { st.className = 'hint w'; st.innerHTML = esc(e.message)+' <button class="sm" onclick="leerCabecera()">Reintentar lectura</button>'; } });
+}
+/* ---------- Verificación cruzada: lo ingresado de la guía contra el encabezado del packing list ---------- */
+function leerPacking(id){
+  var foto = PHOTOS[id]; if (!foto) return;
+  S.pk[id] = { estado:'leyendo' }; llVeredicto();
+  call('packingLeerCabecera', { foto:foto }, false, true).then(function(r){
+    if (PHOTOS[id] !== foto || !S.pk[id]) return;
+    S.pk[id] = { estado:'ok', r:r }; llVeredicto();
+  }).catch(function(e){ if (PHOTOS[id] === foto && S.pk[id]) { S.pk[id] = { estado:'error', msg:e.message }; llVeredicto(); } });
+}
+function nFolio(x){ return String(x||'').replace(/\D/g,'').replace(/^0+/,''); }
+function llVeredicto(){
+  var el = $('llverd'); if (!el) return;
+  var ids = Object.keys(S.pk || {}).sort();
+  S.verd = { err:[], av:[], leyendo:false };
+  if (!ids.length) { el.innerHTML = ''; return; }
+  var items = [], reads = [];
+  ids.forEach(function(id, k){
+    var q = S.pk[id];
+    if (q.estado === 'leyendo') S.verd.leyendo = true;
+    else if (q.estado === 'error') { items.push(['w', 'No se pudo leer la hoja '+(k+1)+' del packing ('+q.msg+') <button class="sm" onclick="leerPacking(\''+id+'\')">Reintentar</button>']); S.verd.av.push('No se pudo verificar la hoja '+(k+1)+' del packing.'); }
+    else reads.push(q.r);
+  });
+  if (S.verd.leyendo) items.push(['', 'Verificando con el packing list…']);
+  var F = nFolio($('folio').value), U = Number($('ug').value) || 0, B = Number($('bul').value) || 0;
+  if (reads.length) {
+    var folios = []; reads.forEach(function(r){ var f = nFolio(r.folio); if (f && folios.indexOf(f) < 0) folios.push(f); });
+    var decU = 0, decB = 0, ptls = [];
+    reads.forEach(function(r){ if (!decU && Number(r.unidades)) decU = Number(r.unidades); if (!decB && Number(r.bultos)) decB = Number(r.bultos); (r.ptls||[]).forEach(function(x){ if (ptls.indexOf(x) < 0) ptls.push(x); }); });
+    var add = function(c, t){ items.push([c, t]); if (c === 'r') S.verd.err.push(t.replace(/<[^>]+>/g,'')); else if (c === 'w') S.verd.av.push(t.replace(/<[^>]+>/g,'')); };
+    if (!F) add('w', 'Falta el folio de la guía para compararlo con el packing.');
+    else if (!folios.length) add('w', 'No se pudo leer el folio del packing.');
+    else if (folios.some(function(f){ return f !== F; })) add('r', 'El folio de la guía ('+esc($('folio').value.trim())+') no coincide con el del packing ('+esc(folios.join(', '))+').');
+    else add('ok', 'Folio coincide con el packing ('+esc(folios[0])+').');
+    if (!U) add('w', 'Falta ingresar las unidades de la guía.');
+    else if (!decU) add('w', 'No se pudo leer el total de unidades del packing.');
+    else if (decU !== U) add('r', 'La guía dice '+U+' unidades y el packing declara '+decU+'.');
+    else add('ok', 'Unidades coinciden con el packing ('+U+').');
+    if (decB) {
+      if (ptls.length && ptls.length < decB) add('r', 'El packing declara '+decB+' bultos y solo se ven '+ptls.length+'. Falta tomar otra hoja del packing list.');
+      else if (B && B !== decB) add('r', 'Ingresaste '+B+' bultos y el packing declara '+decB+'.');
+      else add('ok', 'Bultos coinciden con el packing ('+decB+').');
+    } else if (B && ptls.length && B !== ptls.length) add('w', 'Ingresaste '+B+' bultos y en el packing se ven '+ptls.length+'.');
+  }
+  el.innerHTML = '<div class="bh"><span>Verificación con el packing list</span></div>'+items.map(function(x){
+    return '<div class="vr '+x[0]+'">'+(x[0]==='ok'?'✓ ':x[0]==='w'?'⚠ ':x[0]==='r'?'✕ ':'')+x[1]+'</div>'; }).join('');
 }
 function origenCabecera(){
   return CABF.map(function(p){
@@ -341,6 +401,11 @@ function origenCabecera(){
   }).join(';');
 }
 function doLlegada(){
+  var sin = CABF.filter(function(p){ return S.cab[p[0]] && $(p[0]).value.trim() === S.cab[p[0]] && !S.cabOk[p[0]]; });
+  if (sin.length) { showErr('Confirma los datos que leyó la IA: compáralos con la guía y toca «Está correcto» en cada uno, o corrígelos.'); $(sin[0][0]).scrollIntoView({ block:'center' }); return; }
+  llVeredicto();
+  if (S.verd && S.verd.leyendo) { showErr('Espera un momento: se está verificando el packing list.'); return; }
+  if (S.verd && S.verd.err.length && !confirm('Hay diferencias entre la guía y el packing list:\n\n- '+S.verd.err.join('\n- ')+'\n\n¿Registrar la llegada de todas formas?')) return;
   call('llegada', { folio:$('folio').value, unidades_guia:$('ug').value, bultos:$('bul').value, foto:PHOTOS.fguia || '', packing:packFotos(), cabecera_origen:origenCabecera() })
     .then(function(r){ S.rec = { id:r.id }; S.dest = null; vRegistrar(); })
     .catch(function(e){ showErr(e.message); });

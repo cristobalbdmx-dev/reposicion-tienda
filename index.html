@@ -70,6 +70,12 @@
   .el .full { grid-column:1/-1; } .el input { font-size:15px; height:44px; padding:0 10px; min-width:0; }
   table { width:100%; border-collapse:collapse; font-size:13px; } td, th { padding:7px 4px; border-bottom:1px solid var(--line); text-align:left; }
   button.sclisto { width:auto; height:auto; margin:0; padding:0 22px; align-self:stretch; border-radius:12px; font-size:18px; font-weight:800; white-space:nowrap; background:#16A34A; box-shadow:0 4px 12px rgba(22,163,74,.35); }
+  .cuad { background:#fff; border:1px solid var(--line); border-radius:var(--r); padding:16px; box-shadow:var(--sh); }
+  .cuad .big { font-size:36px; font-weight:800; color:var(--navy); line-height:1.1; } .cuad .big small { font-size:15px; color:var(--mut); font-weight:600; }
+  .cuad .bar { height:10px; background:var(--soft); border-radius:99px; overflow:hidden; margin:12px 0; } .cuad .bar i { display:block; height:100%; border-radius:99px; }
+  .cuad .bar i.ok { background:var(--ok); } .cuad .bar i.warn { background:var(--warn); } .cuad .bar i.bad { background:var(--bad); }
+  .cm { padding:0; } .card.cm, .dt2 .cm { padding:0 14px; } .mr { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid var(--line); } .mr:last-child { border-bottom:0; } .mr b { font-size:14px; } .mr .mut { font-size:12px; }
+  details.dt2 { padding:0; } details.dt2 summary { padding:14px; cursor:pointer; font-weight:700; color:var(--navy); font-size:14px; } details.dt2 .cm { padding:0 14px 6px; }
   .scsticky { position:sticky; top:0; background:#fff; z-index:3; padding-bottom:4px; }
   .scbar { margin-top:10px; padding:10px 12px; border-radius:12px; background:var(--navy); color:#fff; } .scbar.b { background:#475569; }
   .scbar small { display:block; font-size:11px; opacity:.85; text-transform:uppercase; letter-spacing:.04em; }
@@ -465,7 +471,7 @@ function escanearLote(){
     '<label>Si no lee, escribe el código</label><div class="row"><input id="manual" placeholder="Código del artículo"><button class="sm" id="manualok">Sumar</button></div>';
   $('ov').style.display = 'block';
   scBar();
-  $('manualok').onclick = function(){ var v = $('manual').value; $('manual').value = ''; SC.lastT = 0; scCode(v); };
+  $('manualok').onclick = function(){ var v = $('manual').value; $('manual').value = ''; SC.lastT = 0; scCode(v, true); };
   var h = nuevoLector('reader');
   if (!h) { $('scanmsg').textContent = 'La cámara no está disponible. Escribe el código.'; return; }
   S.scanner = h;
@@ -473,10 +479,12 @@ function escanearLote(){
     .catch(function(){ $('scanmsg').textContent = 'No se pudo abrir la cámara. Escribe el código.'; S.scanner = null; });
 }
 function scNombre(it){ return (it.producto || it.ean) + (it.talla ? ' · '+it.talla : ''); }
-function scCode(raw){
+function scCode(raw, manual){
   if (!SC) return;
   var code = String(raw||'').trim().toUpperCase().replace(/\s+/g,''); if (!code) return;
   var now = Date.now();
+  // Lectura de cámara con forma rara (código mal leído): se descarta en vez de registrarla como artículo.
+  if (!manual && !/^[A-Z0-9]{4}S\d{8}$/.test(code)) { if (now - (SC.badT||0) > 1500) { SC.badT = now; scToast('Lectura dudosa, vuelve a apuntar'); } return; }
   if (code === SC.last && now - SC.lastT < 2500) { SC.lastT = now; return; }
   SC.last = code; SC.lastT = now; beep();
   var dest = S.dest, key = scDKey(dest)+'|'+code;
@@ -612,18 +620,33 @@ function guardarEsp(){
 }
 
 /* ---------- Cuadre ---------- */
+function cuLab(x){ return x.esperado===0 ? '<span class="tag r">No venía en la guía</span>' : x.diferencia===0 ? '<span class="tag g">OK</span>' : x.diferencia<0 ? '<span class="tag w">Faltan '+(-x.diferencia)+'</span>' : '<span class="tag r">Sobran '+x.diferencia+'</span>'; }
+function cuFila(x){ return '<div class="mr"><div><b>'+esc(x.descripcion||x.sku)+(x.talla?' · '+esc(x.talla):'')+'</b><div class="mut">'+esc(x.sku||'')+(x.bultos?' · bulto '+esc(x.bultos.split(', ').map(corto).join(', ')):'')+' · esperado '+x.esperado+' · recibido '+x.recibido+'</div></div>'+cuLab(x)+'</div>'; }
 function vCuadre(){
   call('lineas', { recepcion_id:S.rec.id }).then(function(d){
     S.rec.res = d;
-    var h = stepper(3)+'<h2>Cuadre de la guía '+esc(d.folio)+'</h2><div id="err"></div>';
-    d.articulos.forEach(function(a){
-      h += '<div class="card"><b>'+esc(a.producto)+(a.talla?' · '+esc(a.talla):'')+'</b><div class="mut">Sala '+a.sala+' · Bodega '+a.bodega+'</div></div>';
-    });
-    h += '<div class="sum"><span>Unidades en la guía</span><b>'+d.guia+'</b><span>A sala</span><b>'+d.sala+'</b><span>A bodega</span><b>'+d.bodega+'</b><span>Diferencia</span><b>'+d.diferencia+'</b></div>';
-    if (d.cruce && d.cruce.hay) h += '<h2 style="margin-top:18px">Cruce con la guía</h2>'+cruceTabla(d.cruce);
-    if (d.diferencia === 0) h += '<div class="okb">Cuadra: '+d.sala+' + '+d.bodega+' = '+d.guia+'</div>';
-    else h += '<div class="err">No cuadra: faltan '+d.diferencia+' unidades por registrar (si es negativo, sobran).</div>'+
-      '<label>Motivo de la diferencia</label><select id="mdif"><option value="">Elegir…</option>'+S.listas.motivosDif.map(function(m){ return '<option>'+esc(m)+'</option>'; }).join('')+'</select>';
+    var cz = d.cruce && d.cruce.hay ? d.cruce : null, rec = d.sala + d.bodega, dif = d.diferencia;
+    var malos = cz ? cz.lineas.filter(function(x){ return x.esperado===0 || x.diferencia!==0; }).sort(function(a,b){ return (a.diferencia<0?0:1) - (b.diferencia<0?0:1); }) : [];
+    var buenos = cz ? cz.lineas.filter(function(x){ return !(x.esperado===0 || x.diferencia!==0); }) : [];
+    var sob = malos.length && (dif < 0 || malos.some(function(x){ return x.esperado===0 || x.diferencia>0; }));
+    var cls = (dif===0 && !malos.length) ? 'ok' : (sob ? 'bad' : 'warn');
+    var pct = d.guia > 0 ? Math.max(0, Math.min(100, Math.round(rec*100/d.guia))) : 0;
+    var h = stepper(3)+'<h2>Cuadre de la guía '+esc(d.folio)+'</h2><div id="err"></div>'+
+      '<div class="cuad"><div class="big">'+rec+' <small>de '+d.guia+' unidades</small></div><div class="bar"><i class="'+cls+'" style="width:'+pct+'%"></i></div>'+
+      '<div class="row"><span class="mut">A sala <b>'+d.sala+'</b> · A bodega <b>'+d.bodega+'</b></span>'+
+      (dif===0 && !malos.length ? '<span class="tag g">Cuadra</span>' : dif>0 ? '<span class="tag w">Faltan '+dif+'</span>' : dif<0 ? '<span class="tag r">Sobran '+(-dif)+'</span>' : '<span class="tag w">Revisar</span>')+'</div></div>';
+    if (cz && cz.bultos && cz.bultos.length) {
+      h += '<div class="bh"><span>Por bulto</span></div><div class="card cm">'+cz.bultos.map(function(b){ return '<div class="mr"><div><b>Bulto '+esc(corto(b.bulto))+'</b><div class="mut">recibido '+b.recibido+' de '+b.esperado+'</div></div>'+cuLab(b)+'</div>'; }).join('')+'</div>';
+    }
+    if (cz) {
+      if (malos.length) h += '<div class="bh"><span>Para revisar</span><span>'+malos.length+'</span></div><div class="card cm">'+malos.map(cuFila).join('')+'</div>';
+      else h += '<div class="okb">Todo lo que venía en la guía fue recibido.</div>';
+      if (buenos.length) h += '<details class="card dt2"><summary>Ver los '+buenos.length+' artículos que están OK</summary><div class="cm">'+buenos.map(cuFila).join('')+'</div></details>';
+    }
+    h += '<details class="card dt2"'+(cz?'':' open')+'><summary>Ver lo registrado ('+d.articulos.length+')</summary><div class="cm">'+d.articulos.map(function(a){
+      return '<div class="mr"><div><b>'+esc(a.producto)+(a.talla?' · '+esc(a.talla):'')+'</b></div><span class="mut">Sala '+a.sala+' · Bodega '+a.bodega+'</span></div>'; }).join('')+'</div></details>';
+    if (cz && cz.origen) h += '<p class="mut" style="font-size:12px">Detalle de la guía: '+esc({qlik:'desde Qlik',foto:'leído con IA desde la foto',manual:'ingresado a mano'}[cz.origen]||cz.origen)+'</p>';
+    if (dif !== 0) h += '<label>Motivo de la diferencia</label><select id="mdif"><option value="">Elegir…</option>'+S.listas.motivosDif.map(function(m){ return '<option>'+esc(m)+'</option>'; }).join('')+'</select>';
     h += '<button class="p" onclick="vCierre()">Continuar al cierre</button><button class="s" onclick="vRegistrar()">Volver a registrar</button>';
     $('app').innerHTML = h;
   }).catch(function(e){ showErr(e.message); });

@@ -379,7 +379,7 @@ function llVeredicto(){
     var add = function(c, t){ items.push([c, t]); if (c === 'r') S.verd.err.push(t.replace(/<[^>]+>/g,'')); else if (c === 'w') S.verd.av.push(t.replace(/<[^>]+>/g,'')); };
     if (!F) add('w', 'Falta el folio de la guía para compararlo con el packing.');
     else if (!folios.length) add('w', 'No se pudo leer el folio del packing.');
-    else if (folios.some(function(f){ return f !== F; })) add('r', 'El folio de la guía ('+esc($('folio').value.trim())+') no coincide con el del packing ('+esc(folios.join(', '))+').');
+    else if (folios.some(function(f){ return f !== F; })) add('w', 'El folio de la guía ('+esc($('folio').value.trim())+') no coincide con el del packing ('+esc(folios.join(', '))+'). Revisa que sea la misma guía.');
     else add('ok', 'Folio coincide con el packing ('+esc(folios[0])+').');
     if (!U) add('w', 'Falta ingresar las unidades de la guía.');
     else if (!decU) add('w', 'No se pudo leer el total de unidades del packing.');

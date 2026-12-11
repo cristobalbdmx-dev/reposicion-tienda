@@ -76,6 +76,7 @@
   .cuad .bar i.ok { background:var(--ok); } .cuad .bar i.warn { background:var(--warn); } .cuad .bar i.bad { background:var(--bad); }
   .cm { padding:0; } .card.cm, .dt2 .cm { padding:0 14px; } .mr { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid var(--line); } .mr:last-child { border-bottom:0; } .mr b { font-size:14px; } .mr .mut { font-size:12px; }
   details.dt2 { padding:0; } details.dt2 summary { padding:14px; cursor:pointer; font-weight:700; color:var(--navy); font-size:14px; } details.dt2 .cm { padding:0 14px 6px; }
+  .tap { cursor:pointer; } .tap:active { background:#F4F6FA; } .chev { font-size:26px; color:var(--mut); line-height:1; }
   .scsticky { position:sticky; top:0; background:#fff; z-index:3; padding-bottom:4px; }
   .scbar { margin-top:10px; padding:10px 12px; border-radius:12px; background:var(--navy); color:#fff; } .scbar.b { background:#475569; }
   .scbar small { display:block; font-size:11px; opacity:.85; text-transform:uppercase; letter-spacing:.04em; }
@@ -366,16 +367,56 @@ function vRegistrar(msg){
         '<button class="s" onclick="agregar()">Agregar</button></details>';
     } else h += '<div class="info">Elige dónde se repone (mesa, otro lugar o bodega) para empezar a registrar.</div>';
     h += '<h2 style="margin-top:20px">Registrado</h2>';
-    if(!d.lineas.length) h += '<p class="mut">Nada registrado todavía.</p>';
+    S.lineas = d.lineas;
+    if(!d.lineas.length) h += '<p class="mut">Nada registrado todavía.</p>'; else h += '<p class="mut" style="margin:0 2px 8px">Toca un registro para ver el detalle, cambiar su destino o quitarlo.</p>';
     d.lineas.slice().reverse().forEach(function(l){
-      h += '<div class="card row"><div><b>'+esc(l.producto || l.ean)+(l.talla?' · '+esc(l.talla):'')+'</b><div class="mut"><span class="tag '+(l.destino==='BODEGA'?'b':'n')+'">'+(l.destino==='BODEGA'?'Bodega':esc(l.qr))+'</span> '+(l.bulto?'<span class="tag n">Bulto '+esc(corto(l.bulto))+'</span> ':'')+esc(l.hora)+'</div></div>'+
-        '<div class="row" style="gap:10px"><b>'+esc(l.unidades)+' un.</b><button class="sm" onclick="borrar(\''+esc(l.id)+'\')">Quitar</button></div></div>';
+      h += '<div class="card row tap" onclick="verLinea(\''+esc(l.id)+'\')"><div><b>'+esc(l.producto || l.ean)+(l.talla?' · '+esc(l.talla):'')+'</b><div class="mut"><span class="tag '+(l.destino==='BODEGA'?'b':'n')+'">'+(l.destino==='BODEGA'?'Bodega':esc(l.qr))+'</span> '+(l.bulto?'<span class="tag n">Bulto '+esc(corto(l.bulto))+'</span> ':'')+esc(l.hora)+'</div></div>'+
+        '<div class="row" style="gap:10px"><b>'+esc(l.unidades)+' un.</b><span class="chev">›</span></div></div>';
     });
     h += '<div class="sum" style="margin-top:12px"><span>Unidades en la guía</span><b>'+d.guia+'</b><span>A sala</span><b>'+d.sala+'</b><span>A bodega</span><b>'+d.bodega+'</b><span>Por registrar</span><b>'+d.diferencia+'</b></div>'+
       '<button class="p" onclick="vCuadre()">Terminar la guía</button><button class="s" onclick="vInicio()">Salir sin cerrar</button>';
     $('app').innerHTML = h;
   }).catch(function(e){ showErr(e.message); });
 }
+
+/* ---------- Detalle de un registro: ver todo, cambiar destino o quitar ---------- */
+function verLinea(id){
+  var l = (S.lineas||[]).filter(function(x){ return x.id === id; })[0]; if (!l) return;
+  if (l.destino === 'SALA' && l.qr && FIJOS.indexOf(l.qr) < 0) { S.otros = S.otros || []; if (S.otros.indexOf(l.qr) < 0) S.otros.push(l.qr); }
+  S.ed = { id:id, orig:l, dest: l.destino==='BODEGA' ? { tipo:'BODEGA' } : { tipo:'SALA', qr:l.qr, label:l.qr } };
+  var f = function(k,v){ return '<div class="mr"><span class="mut">'+k+'</span><b style="text-align:right;word-break:break-all">'+v+'</b></div>'; };
+  $('ovbox').innerHTML = '<div class="row"><b style="font-size:17px">Detalle del registro</b><button class="sm" onclick="closeScan()">Cerrar</button></div>'+
+    '<div class="card cm" style="margin-top:10px">'+f('Producto', esc(l.producto || '—'))+f('Talla', esc(l.talla || '—'))+f('Código', esc(l.ean || '—'))+f('Bulto', esc(l.bulto || '—'))+f('Unidades', esc(l.unidades))+f('Hora', esc(l.hora))+
+    f('Destino actual', l.destino==='BODEGA' ? 'Bodega' : esc(l.qr))+'</div>'+
+    '<label>Cambiar destino</label><select id="edsel" onchange="edCambiar(this.value)">'+destOpts(S.ed.dest).replace('<option value="">Elegir…</option>','')+'</select><div id="edotros"></div>'+
+    '<button class="p" onclick="edGuardar()">Guardar cambio</button><button class="s" onclick="edQuitar()">Quitar este registro</button><div id="ederr"></div>';
+  $('ov').style.display = 'block';
+}
+function edCambiar(v){
+  if (v === '__otros') {
+    $('edotros').innerHTML = '<div class="card"><label>Tipo de lugar</label><select id="edotipo">'+TIPOS_OTRO.map(function(x){ return '<option>'+x+'</option>'; }).join('')+'</select>'+
+      '<label>Número o detalle (ej: 1, 2, entrada)</label><input id="ednum" placeholder="1"><button class="s" onclick="edUsarOtro()">Usar este lugar</button></div>'; return;
+  }
+  $('edotros').innerHTML = '';
+  S.ed.dest = v === 'BODEGA' ? { tipo:'BODEGA' } : { tipo:'SALA', qr:v, label:v };
+}
+function edUsarOtro(){
+  var t = $('edotipo').value, n = $('ednum').value.replace(/\s+/g,' ').trim();
+  var nombre = (t === 'Otro' ? n : (t+' '+n).trim());
+  if (!nombre) { $('ederr').innerHTML = '<div class="err">Escribe el número o detalle del lugar</div>'; return; }
+  S.otros = S.otros || []; if (S.otros.indexOf(nombre) < 0) S.otros.push(nombre);
+  S.ed.dest = { tipo:'SALA', qr:nombre, label:nombre };
+  $('edotros').innerHTML = '<div class="info">Nuevo destino: '+esc(nombre)+'. Toca «Guardar cambio».</div>';
+}
+function edGuardar(){
+  var d = S.ed.dest, o = S.ed.orig;
+  if (d.tipo === o.destino && (d.tipo === 'BODEGA' || d.qr === o.qr)) { closeScan(); return; }
+  call('moverLinea', { recepcion_id:S.rec.id, id:S.ed.id, destino:d.tipo, mueble:d.qr || '' })
+    .then(function(){ closeScan(); vRegistrar('Destino cambiado a '+(d.tipo==='BODEGA' ? 'Bodega' : d.qr)+'.'); })
+    .catch(function(e){ $('ederr').innerHTML = '<div class="err">'+esc(e.message)+'</div>'; });
+}
+function edQuitar(){ var id = S.ed.id; if (!confirm('¿Quitar este registro?')) return; closeScan(); borrar2(id); }
+function borrar2(id){ call('delLinea', { recepcion_id:S.rec.id, id:id }).then(function(){ vRegistrar(); }).catch(function(e){ showErr(e.message); }); }
 function corto(b){ b = String(b||''); return b.length > 6 ? '…'+b.slice(-5) : b; }
 function pendHtml(cz){
   if (!S.pend || !S.pend.length || !cz || !cz.hay) return '';

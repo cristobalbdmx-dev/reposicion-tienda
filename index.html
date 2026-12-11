@@ -219,7 +219,7 @@ function photoPicked(id, ia){
     $(id+'_t').textContent = 'Tomar otra foto';
     st.className = 'hint '+(aviso ? 'w' : 'ok'); st.textContent = aviso || (ia ? 'Se ve nítida. La IA podrá leerla.' : 'Foto guardada.');
     URL.revokeObjectURL(url);
-    if (id === 'fguia' && $('iacab')) leerCabecera();
+    if (/^fguia\d*$/.test(id) && $('iacab')) { delete S.gr[id]; leerCabecera(true); }
     if (/^fpack\d+$/.test(id) && $('llverd')) leerPacking(id);
   };
   img.onerror = function(){ st.className = 'hint w'; st.textContent = 'No se pudo leer la foto. Intenta otra vez.'; };
@@ -310,11 +310,19 @@ function masPack(){
   var d = document.createElement('div'); d.innerHTML = photoInput('fpack'+S.nPack, 'Hoja '+(S.nPack+1)+' del packing list', true);
   $('packs').appendChild(d); S.nPack++; if (S.nPack >= 6) $('masp').style.display = 'none';
 }
+function guiaIds(){ var a = ['fguia'], i; for (i = 1; i < S.nGuia; i++) a.push('fguia'+i); return a; }
+function guiaFotos(){ return guiaIds().map(function(k){ return PHOTOS[k]; }).filter(Boolean); }
+function masGuia(){
+  if (S.nGuia >= 4) return;
+  var d = document.createElement('div'); d.innerHTML = photoInput('fguia'+S.nGuia, 'Hoja '+(S.nGuia+1)+' de la guía de despacho', true);
+  $('guias').appendChild(d); S.nGuia++; if (S.nGuia >= 4) $('masg').style.display = 'none';
+}
 function packFotos(){ return Object.keys(PHOTOS).filter(function(k){ return /^fpack\d+$/.test(k); }).sort().map(function(k){ return PHOTOS[k]; }); }
 function vLlegada(){
-  PHOTOS = {}; S.nPack = 1; S.cab = {}; S.cabOk = {}; S.pk = {}; S.verd = { err:[], av:[] };
+  PHOTOS = {}; S.nPack = 1; S.nGuia = 1; S.gr = {}; S.cab = {}; S.cabOk = {}; S.pk = {}; S.verd = { err:[], av:[] };
   $('app').innerHTML = stepper(1)+'<h2>Llegó mercadería</h2><div id="err"></div>'+
-    photoInput('fguia', '1. Foto de la guía de despacho', true, 'Tómala primero y la IA completa folio, unidades y bultos. Si prefieres, escríbelos a mano.')+
+    photoInput('fguia', '1. Foto de la guía de despacho (hoja 1)', true, 'Tómala primero y la IA completa folio, unidades y bultos. Si prefieres, escríbelos a mano.')+
+    '<div id="guias"></div><button class="s" id="masg" onclick="masGuia()">Agregar otra hoja de la guía (si es muy larga)</button>'+
     '<div class="hint" id="iacab"></div>'+
     '<label>N° de folio de la guía</label><input id="folio" inputmode="numeric" oninput="cabEdit(\'folio\')"><div class="hint" id="iacab_folio"></div>'+
     '<label>Unidades totales de la guía</label><input id="ug" inputmode="numeric" oninput="cabEdit(\'ug\')"><div class="hint" id="iacab_ug"></div>'+
@@ -336,12 +344,27 @@ function cabEdit(id){
 }
 // Rellena solo los campos vacíos (o que siguen con lo que puso la IA antes); nunca pisa lo que la persona escribió.
 // Lo que lee la IA queda en ámbar hasta que la persona lo confirme o lo corrija. Un dato dudoso no se rellena.
-function leerCabecera(){
+function leerCabecera(reusar){
   var st = $('iacab'); if (!st || !PHOTOS.fguia) return;
   st.className = 'hint'; st.textContent = 'Leyendo la guía con IA…';
-  var foto = PHOTOS.fguia;
-  call('guiaLeerCabecera', { foto:foto }).then(function(r){
-    if (PHOTOS.fguia !== foto || !$('iacab')) return;
+  var ids = guiaIds().filter(function(k){ return PHOTOS[k]; }), clave = ids.map(function(k){ return PHOTOS[k].length+':'+PHOTOS[k].slice(-24); }).join('|');
+  S.gclave = clave;
+  Promise.all(ids.map(function(k){
+    var f = PHOTOS[k], c = S.gr[k];
+    if (reusar && c && c.foto === f) return c.r;
+    return call('guiaLeerCabecera', { foto:f }, false, ids.length > 1).then(function(r){ S.gr[k] = { foto:f, r:r }; return r; });
+  })).then(function(rs){
+    // Varias hojas: el folio y los bultos salen de la primera hoja que los muestre; las unidades se suman entre hojas.
+    var r = { folio:'', unidades:'', bultos:'', dudas:[] }, suma = 0, hay = false;
+    rs.forEach(function(x){
+      if (!r.folio && x.folio) r.folio = x.folio;
+      if (!r.bultos && x.bultos) r.bultos = x.bultos;
+      if (Number(x.unidades)) { suma += Number(x.unidades); hay = true; }
+      (x.dudas || []).forEach(function(d){ if (r.dudas.indexOf(d) < 0) r.dudas.push(d); });
+    });
+    if (hay) r.unidades = String(suma);
+    r.hojas = rs.length;
+    if (S.gclave !== clave || !$('iacab')) return;
     var n = 0, dud = 0;
     CABF.forEach(function(p){
       var id = p[0], el = $(id), v = r[p[1]] || '', prev = S.cab[id];
@@ -350,7 +373,7 @@ function leerCabecera(){
       if (el.value.trim() === '' || (prev && el.value === prev)) { el.value = v; S.cab[id] = v; S.cabOk[id] = false; n++; cabHint(id, 'w', 'Leído por la IA. Compáralo con la guía y confirma.', true); }
     });
     st.className = 'hint '+(n && !dud ? 'ok' : 'w');
-    st.textContent = n ? 'La IA completó '+n+' dato'+(n>1?'s':'')+(dud ? ' y dudó de '+dud : '')+'. Compáralos con la guía y toca «Está correcto» en cada uno.' : (dud ? 'La IA no estuvo segura de los datos. Escríbelos mirando la guía.' : 'La IA no pudo leer datos claros. Escríbelos a mano o toma otra foto.');
+    st.textContent = (r.hojas > 1 ? 'Leí '+r.hojas+' hojas de la guía (las unidades se suman). ' : '')+(n ? 'La IA completó '+n+' dato'+(n>1?'s':'')+(dud ? ' y dudó de '+dud : '')+'. Compáralos con la guía y toca «Está correcto» en cada uno.' : (dud ? 'La IA no estuvo segura de los datos. Escríbelos mirando la guía.' : 'La IA no pudo leer datos claros. Escríbelos a mano o toma otra foto.'));
     llVeredicto();
   }).catch(function(e){ if ($('iacab')) { st.className = 'hint w'; st.innerHTML = esc(e.message)+' <button class="sm" onclick="leerCabecera()">Reintentar lectura</button>'; } });
 }
@@ -412,7 +435,7 @@ function doLlegada(){
   llVeredicto();
   if (S.verd && S.verd.leyendo) { showErr('Espera un momento: se está verificando el packing list.'); return; }
   if (S.verd && S.verd.err.length && !confirm('Hay diferencias entre la guía y el packing list:\n\n- '+S.verd.err.join('\n- ')+'\n\n¿Registrar la llegada de todas formas?')) return;
-  call('llegada', { folio:$('folio').value, unidades_guia:$('ug').value, bultos:$('bul').value, foto:PHOTOS.fguia || '', packing:packFotos(), cabecera_origen:origenCabecera() })
+  call('llegada', { folio:$('folio').value, unidades_guia:$('ug').value, bultos:$('bul').value, foto:PHOTOS.fguia || '', guia:guiaFotos(), packing:packFotos(), cabecera_origen:origenCabecera() })
     .then(function(r){ S.rec = { id:r.id }; S.dest = null; vRegistrar(); })
     .catch(function(e){ showErr(e.message); });
 }
@@ -758,7 +781,7 @@ function rEsp(msg){
   var e = S.esp, hojas = e.hojasPacking || 0, hayFotos = e.tieneFoto || hojas;
   var h = stepper(2)+'<h2>Detalle de la guía '+esc(e.folio)+'</h2><div id="err">'+(msg?'<div class="info">'+esc(msg)+'</div>':'')+'</div>'+
     '<p class="mut">Con esto el sistema avisa al escanear si algo no venía en la guía o si sobra, y al cerrar muestra qué faltó por bulto.'+(e.origen==='qlik'?' Este detalle vino desde Qlik.':'')+'</p>'+
-    '<div class="card"><b>Documentos</b><div class="mut">Guía de despacho: '+(e.tieneFoto?'con foto':'sin foto')+' · Packing list: '+(hojas?hojas+' hoja'+(hojas>1?'s':''):'sin foto')+(e.destino_guia?' · Destino en la guía: '+esc(e.destino_guia):'')+'</div></div>';
+    '<div class="card"><b>Documentos</b><div class="mut">Guía de despacho: '+(e.tieneFoto?(e.hojasGuia>1?e.hojasGuia+' hojas':'con foto'):'sin foto')+' · Packing list: '+(hojas?hojas+' hoja'+(hojas>1?'s':''):'sin foto')+(e.destino_guia?' · Destino en la guía: '+esc(e.destino_guia):'')+'</div></div>';
   if (hayFotos) h += '<button class="s" onclick="leerIA()"'+(e.iaLista?'':' disabled')+'>Leer guía y packing list con IA</button>'+(e.iaLista?'':'<div class="mut">La lectura con IA aún no está activada; ingresa el detalle a mano.</div>');
   else h += '<div class="mut">Esta guía no tiene fotos para leer; ingresa el detalle a mano o agrega la hoja del packing list.</div>';
   (e.alertas||[]).forEach(function(a){ h += '<div class="'+(a.nivel==='error'?'err':a.nivel==='ok'?'okb':'warnb')+'">'+esc(a.texto)+'</div>'; });
@@ -1060,7 +1083,7 @@ function verFolio(id){
       tile('Mayor pausa', fmtSeg(q.mayor_pausa_seg)+(q.mayor_pausa_producto?' · '+esc(q.mayor_pausa_producto):''))+
       tile('Última a sala', fmtSeg(q.ultima_sala_seg))+tile('Última a bodega', fmtSeg(q.ultima_bodega_seg));
     if (d.ia_lineas) h += tile('Lectura IA', d.ia_lineas+' líneas · '+d.ia_corregidas+' corregidas'+(d.ia_alertas?' · '+d.ia_alertas+' alertas':''));
-    h += '</div>'+(d.destino_guia?'<div class="mut" style="margin:8px 0">Destino según la guía: <b>'+esc(d.destino_guia)+'</b></div>':'')+'<div class="photos">'+fotoBox(id+'f1', 'Foto de la guía', d.foto_guia)+(d.packing||[]).map(function(u,k){ return fotoBox(id+'p'+k, 'Packing list · hoja '+(k+1), u); }).join('')+(c && c.fotos && c.fotos.length ? c.fotos.map(function(f,k){ return fotoBox(id+'e'+k, 'Exhibición · '+f.zona+' · '+f.hora+(f.seg_llegada===null?'':' (+'+fmtSeg(f.seg_llegada)+')'), f.url); }).join('') : fotoBox(id+'f2', 'Foto de exhibición final', c ? c.foto : ''))+'</div>';
+    h += '</div>'+(d.destino_guia?'<div class="mut" style="margin:8px 0">Destino según la guía: <b>'+esc(d.destino_guia)+'</b></div>':'')+'<div class="photos">'+fotoBox(id+'f1', 'Foto de la guía'+((d.guias||[]).length>1?' · hoja 1':''), d.foto_guia)+(d.guias||[]).slice(1).map(function(u,k){ return fotoBox(id+'g'+k, 'Guía · hoja '+(k+2), u); }).join('')+(d.packing||[]).map(function(u,k){ return fotoBox(id+'p'+k, 'Packing list · hoja '+(k+1), u); }).join('')+(c && c.fotos && c.fotos.length ? c.fotos.map(function(f,k){ return fotoBox(id+'e'+k, 'Exhibición · '+f.zona+' · '+f.hora+(f.seg_llegada===null?'':' (+'+fmtSeg(f.seg_llegada)+')'), f.url); }).join('') : fotoBox(id+'f2', 'Foto de exhibición final', c ? c.foto : ''))+'</div>';
     if (d.cruce && d.cruce.hay) h += '<h3 style="margin:16px 0 6px;color:var(--navy);font-size:13px;text-transform:uppercase;letter-spacing:.05em">Cruce guía vs escaneado</h3><div class="panel" style="margin:0 0 10px">'+cruceTabla(d.cruce)+'</div>';
     if (d.lineas.length) {
       var lim = d.ritmo && d.ritmo.promedio_seg ? d.ritmo.promedio_seg*2 : 0;
@@ -1069,7 +1092,7 @@ function verFolio(id){
           return '<tr><td>'+(i+1)+'</td><td class="mut">'+esc(l.ean||'—')+'</td><td>'+esc(l.producto)+'</td><td>'+esc(l.talla)+'</td><td class="mut">'+esc(l.bulto?corto(l.bulto):'—')+'</td><td>'+(l.destino==='BODEGA'?'<b>Bodega</b>':'<b>'+esc(l.qr)+'</b>'+(l.ubicacion?'<div class="mut">'+esc(l.ubicacion)+'</div>':''))+'</td><td class="num">'+esc(l.unidades)+'</td><td class="num">'+esc(l.hora)+'</td><td class="num"><b>'+fmtSeg(l.seg_llegada)+'</b></td><td class="num"'+(lento?' style="color:var(--bad);font-weight:bold"':'')+'>'+(i===0?'':'+')+fmtSeg(l.seg_previa)+(lento?' ⚠':'')+'</td></tr>'; }).join('')+'</tbody></table></div></div>';
     } else h += '<p class="mut">Aún sin artículos registrados.</p>';
     box.innerHTML = h;
-    cargarFoto(id+'f1', d.foto_guia, 'Foto de la guía · folio '+d.folio); (d.packing||[]).forEach(function(u,k){ cargarFoto(id+'p'+k, u, 'Packing list hoja '+(k+1)+' · folio '+d.folio); }); if (c && c.fotos && c.fotos.length) c.fotos.forEach(function(f,k){ cargarFoto(id+'e'+k, f.url, 'Exhibición '+f.zona+' · folio '+d.folio); }); else cargarFoto(id+'f2', c ? c.foto : '', 'Foto de exhibición · folio '+d.folio);
+    cargarFoto(id+'f1', d.foto_guia, 'Foto de la guía · folio '+d.folio); (d.guias||[]).slice(1).forEach(function(u,k){ cargarFoto(id+'g'+k, u, 'Guía hoja '+(k+2)+' · folio '+d.folio); }); (d.packing||[]).forEach(function(u,k){ cargarFoto(id+'p'+k, u, 'Packing list hoja '+(k+1)+' · folio '+d.folio); }); if (c && c.fotos && c.fotos.length) c.fotos.forEach(function(f,k){ cargarFoto(id+'e'+k, f.url, 'Exhibición '+f.zona+' · folio '+d.folio); }); else cargarFoto(id+'f2', c ? c.foto : '', 'Foto de exhibición · folio '+d.folio);
   }).catch(function(e){ box.innerHTML = '<span class="mut">'+esc(e.message)+'</span>'; });
 }
 function fotoBox(k, t, url){

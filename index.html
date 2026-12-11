@@ -351,6 +351,7 @@ var CUR = { ean:'', producto:'', talla:'' };
 function vRegistrar(msg){
   call('lineas', { recepcion_id:S.rec.id }).then(function(d){
     S.rec.folio = d.folio; S.rec.guia = d.guia; S.pend = d.pendientes || [];
+    S.cache = { id:S.rec.id, d:d };
     var dest = S.dest, cz = d.cruce || { hay:false };
     var h = stepper(2)+'<h2>Guía '+esc(d.folio)+'</h2><div id="err">'+(msg?'<div class="info">'+esc(msg)+'</div>':'')+'</div>'+
       '<div class="card row"><div><b>Detalle de la guía</b><div class="mut">'+(cz.hay ? cz.recibido_total+' de '+cz.esperado_total+' un. esperadas'+(cz.con_sobrante||cz.sin_guia?' · hay sobrantes':'') : 'Cárgalo para detectar faltantes y errores al escanear')+'</div></div>'+
@@ -663,8 +664,7 @@ function guardarEsp(){
 /* ---------- Cuadre ---------- */
 function cuLab(x){ return x.esperado===0 ? '<span class="tag r">No venía en la guía</span>' : x.diferencia===0 ? '<span class="tag g">OK</span>' : x.diferencia<0 ? '<span class="tag w">Faltan '+(-x.diferencia)+'</span>' : '<span class="tag r">Sobran '+x.diferencia+'</span>'; }
 function cuFila(x){ return '<div class="mr"><div><b>'+esc(x.descripcion||x.sku)+(x.talla?' · '+esc(x.talla):'')+'</b><div class="mut">'+esc(x.sku||'')+(x.bultos?' · bulto '+esc(x.bultos.split(', ').map(corto).join(', ')):'')+' · esperado '+x.esperado+' · recibido '+x.recibido+'</div></div>'+cuLab(x)+'</div>'; }
-function vCuadre(){
-  call('lineas', { recepcion_id:S.rec.id }).then(function(d){
+function pintarCuadre(d){
     S.rec.res = d;
     var cz = d.cruce && d.cruce.hay ? d.cruce : null, rec = d.sala + d.bodega, dif = d.diferencia;
     var malos = cz ? cz.lineas.filter(function(x){ return x.esperado===0 || x.diferencia!==0; }).sort(function(a,b){ return (a.diferencia<0?0:1) - (b.diferencia<0?0:1); }) : [];
@@ -690,8 +690,20 @@ function vCuadre(){
     if (dif !== 0) h += '<label>Motivo de la diferencia</label><select id="mdif"><option value="">Elegir…</option>'+S.listas.motivosDif.map(function(m){ return '<option>'+esc(m)+'</option>'; }).join('')+'</select>';
     h += '<button class="p" onclick="vCierre()">Continuar al cierre</button><button class="s" onclick="vRegistrar()">Volver a registrar</button>';
     $('app').innerHTML = h;
-  }).catch(function(e){ showErr(e.message); });
 }
+// Abre el cuadre al instante con los datos que ya se cargaron en «Registrar» y los actualiza en segundo plano.
+function vCuadre(){
+  var c = S.cache && S.cache.id === S.rec.id ? S.cache.d : null;
+  if (c) pintarCuadre(c);
+  call('lineas', { recepcion_id:S.rec.id }, false, !!c).then(function(d){
+    S.cache = { id:S.rec.id, d:d };
+    if (c && JSON.stringify(d) === JSON.stringify(c)) return;
+    var mv = $('mdif') ? $('mdif').value : '';
+    pintarCuadre(d);
+    if (mv && $('mdif')) $('mdif').value = mv;
+  }).catch(function(e){ if (!c) showErr(e.message); });
+}
+
 
 /* ---------- Cierre ---------- */
 function vCierre(){

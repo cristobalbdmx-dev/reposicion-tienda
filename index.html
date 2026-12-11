@@ -85,6 +85,10 @@
   .sctoast { position:absolute; left:8px; right:8px; bottom:8px; padding:10px 12px; border-radius:10px; background:#0B2342f2; color:#fff; font-weight:700; font-size:15px; text-align:center; opacity:0; transform:translateY(6px); transition:opacity .18s, transform .18s; pointer-events:none; }
   .sctoast.on { opacity:1; transform:none; } .sctoast.big { font-size:20px; padding:16px 12px; bottom:auto; top:45%; }
   .sch { display:flex; justify-content:space-between; margin:10px 2px 4px; color:var(--navy); font-size:14px; }
+  #outbar { display:none; position:fixed; left:0; right:0; bottom:0; z-index:25; background:#FEF3C7; color:#92400E; border-top:2px solid #F59E0B; padding:10px 14px; font-size:14px; font-weight:600; box-shadow:0 -4px 14px #0003; }
+  #outbar.ok { background:#DCFCE7; color:#166534; border-top-color:#16A34A; }
+  #outbar button { margin-top:6px; width:100%; }
+  body.hasout #ov, body.hasout #app { padding-bottom:120px; }
   #ov { display:none; position:fixed; inset:0; background:#0B2342d9; z-index:20; padding:16px; overflow:auto; backdrop-filter:blur(3px); }
   #ov .box { max-width:480px; margin:0 auto; background:#fff; border-radius:18px; padding:16px; }
   #reader { width:100%; min-height:200px; background:var(--soft); border-radius:12px; overflow:hidden; }
@@ -143,6 +147,7 @@
 <div id="bar"><div class="brand"><span class="logo">R</span><div><b>Reposición en tienda</b><small id="sub"></small></div></div><button id="out" style="display:none" onclick="logout()">Salir</button></div>
 <div id="app"></div>
 <div id="ov"><div class="box" id="ovbox"></div></div>
+<div id="outbar"></div>
 <div id="busy">Cargando…</div>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
@@ -262,7 +267,7 @@ function stepper(n){
   return '<div class="steps">'+L.map(function(t,i){ return '<div class="step'+(i+1<n?' done':'')+(i+1===n?' on':'')+'"><i>'+(i+1<n?'✓':(i+1))+'</i><span>'+t+'</span></div>'; }).join('')+'</div>';
 }
 /* ---------- Sesión ---------- */
-function logout(){ S.tienda = null; S.pin = null; S.rec = null; S.dest = null; $('out').style.display='none'; $('sub').textContent=''; vLogin(); }
+function logout(){ if (outN() && !confirm('Hay '+outN()+' escaneo(s) sin enviar. Si sales, se enviarán la próxima vez que entres a esta tienda con internet. ¿Salir igual?')) return; S.tienda = null; S.pin = null; S.rec = null; S.dest = null; $('out').style.display='none'; $('sub').textContent=''; vLogin(); }
 
 function vLogin(){
   call('tiendas', {}, true).then(function(ts){
@@ -284,6 +289,7 @@ function doLogin(){
 
 /* ---------- Inicio ---------- */
 function vInicio(pre){
+  setTimeout(function(){ outFlush(); outBar(); }, 300);
   S.rec = null; S.dest = null; S.tallas = [];
   (pre ? Promise.resolve(pre) : call('inicio', {})).then(function(rs){
     var h = '<h2>Guías de hoy</h2><div id="err"></div>';
@@ -525,6 +531,69 @@ function usarOtro(){
   S.dest = { tipo:'SALA', qr:nombre, label:nombre }; vRegistrar();
 }
 /* ---------- Escaneo en lote: cada lectura suma 1 unidad al destino activo; el destino se cambia sin salir de la cámara ---------- */
+
+/* ---------- Envío seguro de escaneos: cada escaneo se guarda primero en el teléfono y se reenvía solo si no hay señal ---------- */
+var OUTK = 'rp_out_v1', FLY = {}, JOBIT = {}, OUTBUSY = false, OUTT = null, OUTMSG = '';
+function outLeer(){ try { return JSON.parse(localStorage.getItem(OUTK) || '[]'); } catch(e) { return window.__OUT || []; } }
+function outGuardar(a){ try { localStorage.setItem(OUTK, JSON.stringify(a)); } catch(e) { window.__OUT = a; } outBar(); }
+function outAdd(j){ var a = outLeer(); a.push(j); outGuardar(a); }
+function outDel(cid){ outGuardar(outLeer().filter(function(x){ return x.cid !== cid; })); }
+function outEsta(cid){ return outLeer().some(function(x){ return x.cid === cid; }); }
+function outN(){ return outLeer().filter(function(x){ return !S.tienda || x.tienda === S.tienda; }).length; }
+function nuevoCid(){ var c = 'abcdefghijklmnopqrstuvwxyz0123456789', s = '', i; for (i = 0; i < 10; i++) s += c.charAt(Math.floor(Math.random()*c.length)); return s; }
+function esRed(e){ return /Sin conexión|no respondió|Respuesta inesperada/i.test((e && e.message) || ''); }
+function sendJob(j){ return call('addLinea', { recepcion_id:j.rec, destino:j.destino, mueble:j.mueble, ean:j.ean, producto:'', talla:'', unidades:1, cid:j.cid }, false, true); }
+function outBar(){
+  var b = $('outbar'); if (!b) return; var n = outN();
+  document.body.className = n ? 'hasout' : '';
+  if (n) { b.className = ''; b.style.display = 'block';
+    b.innerHTML = '⚠ '+n+(n > 1 ? ' escaneos sin enviar.' : ' escaneo sin enviar.')+' Si cierras la app o apagas el teléfono antes de que se envíen, se perderán. Se reintenta solo cuando haya internet.<button class="sm" onclick="outFlush(true)">Enviar ahora</button>'; outRetry(); }
+  else if (OUTMSG) { b.className = 'ok'; b.style.display = 'block'; b.textContent = OUTMSG; }
+  else b.style.display = 'none';
+}
+function outRetry(){ if (OUTT) return; OUTT = setInterval(function(){ if (outN()) outFlush(); else { clearInterval(OUTT); OUTT = null; } }, 8000); }
+function outOk(j, r){
+  var it = JOBIT[j.cid]; delete JOBIT[j.cid]; if (!it) return;
+  it.pend--; it.net = false; it.jobs = (it.jobs || []).filter(function(c){ return c !== j.cid; });
+  if (it.cancel && it.cancel[j.cid]) { delete it.cancel[j.cid]; call('delLinea', { recepcion_id:j.rec, id:r.id }, false, true).catch(function(){}); scRender(); return; }
+  it.ids.push(r.id); if (r.aviso) it.aviso = r.aviso;
+  if (r.producto) { it.producto = r.producto; it.talla = r.talla || it.talla; if (SC && SC.lastIt === it) scToast('✓ '+scNombre(it)+' (van '+it.n+')'); }
+  scRender();
+}
+function outFail(j, e){
+  var it = JOBIT[j.cid]; delete JOBIT[j.cid];
+  if (it) { it.pend--; it.n--; it.net = false; it.error = e.message; it.jobs = (it.jobs || []).filter(function(c){ return c !== j.cid; }); scRender(); }
+  else alert('No se pudo guardar un escaneo ('+j.ean+'): '+e.message);
+}
+// Envía un escaneo. Nunca falla hacia afuera: si no hay señal, queda guardado en el teléfono.
+function outSend(j){
+  if (FLY[j.cid] || !outEsta(j.cid)) return Promise.resolve();
+  FLY[j.cid] = 1;
+  return sendJob(j).then(function(r){ delete FLY[j.cid]; outDel(j.cid); outOk(j, r); }, function(e){
+    delete FLY[j.cid];
+    if (esRed(e)) { var it = JOBIT[j.cid]; if (it) { it.net = true; scRender(); } outBar(); }
+    else { outDel(j.cid); outFail(j, e); }
+  });
+}
+function outFlush(manual){
+  if (OUTBUSY || !S.pin) return Promise.resolve();
+  var jobs = outLeer().filter(function(x){ return x.tienda === S.tienda && !FLY[x.cid]; });
+  if (!jobs.length) return Promise.resolve();
+  OUTBUSY = true; var enviados = 0, p = Promise.resolve(), parar = false;
+  jobs.forEach(function(j){ p = p.then(function(){ if (parar || !outEsta(j.cid) || FLY[j.cid]) return;
+    FLY[j.cid] = 1;
+    return sendJob(j).then(function(r){ delete FLY[j.cid]; outDel(j.cid); outOk(j, r); enviados++; }, function(e){
+      delete FLY[j.cid]; if (esRed(e)) { parar = true; var it = JOBIT[j.cid]; if (it) it.net = true; } else { outDel(j.cid); outFail(j, e); } }); }); });
+  return p.then(function(){
+    OUTBUSY = false;
+    if (enviados && !outN()) { OUTMSG = '✓ Se enviaron '+enviados+(enviados > 1 ? ' escaneos pendientes.' : ' escaneo pendiente.'); setTimeout(function(){ OUTMSG = ''; outBar(); }, 5000); }
+    outBar(); if (SC) scRender();
+    if (manual && outN()) alert('Aún no hay conexión. Los escaneos siguen guardados en el teléfono: no cierres la app y reintenta cuando tengas internet.');
+  });
+}
+window.addEventListener('online', function(){ outFlush(); });
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) outFlush(); });
+window.addEventListener('beforeunload', function(e){ if (outN()) { e.preventDefault(); e.returnValue = ''; } });
 var SC = null;
 function scDKey(d){ return d.tipo==='BODEGA' ? 'BODEGA' : d.qr; }
 function scDLabel(d){ return d.tipo==='BODEGA' ? 'Bodega' : d.label; }
@@ -602,13 +671,20 @@ function scCode(raw, manual){
   SC.msg = it.n > 1 ? 'Ya habías escaneado '+code+' aquí: van '+it.n+'. Si fue un error, toca «−1».' : '';
   scToast('✓ '+scNombre(it)+' (van '+it.n+')');
   scRender();
-  SC.q = SC.q.then(function(){ return call('addLinea', { recepcion_id:S.rec.id, destino:dest.tipo, mueble:dest.qr || '', ean:code, producto:'', talla:'', unidades:1 }, false, true); })
-    .then(function(r){ it.pend--; it.ids.push(r.id); if (r.aviso) it.aviso = r.aviso; if (r.producto) { it.producto = r.producto; it.talla = r.talla || it.talla; if (SC.lastIt === it) scToast('✓ '+scNombre(it)+' (van '+it.n+')'); } scRender(); })
-    .catch(function(e){ it.pend--; it.n--; it.error = e.message; scRender(); });
+  var job = { cid:nuevoCid(), tienda:S.tienda, rec:S.rec.id, destino:dest.tipo, mueble:dest.qr || '', ean:code };
+  outAdd(job); JOBIT[job.cid] = it; (it.jobs = it.jobs || []).push(job.cid);
+  SC.q = SC.q.then(function(){ return outSend(job); });
 }
 function scMenos(id){
   var it = SC && SC.byId[id]; if (!it || it.n < 1) return;
   it.n--; SC.msg = ''; it.aviso = '';
+  // Si ese escaneo aún no llegó al servidor, se cancela aquí en vez de borrar uno ya guardado.
+  var cid = (it.jobs || []).pop();
+  if (cid) {
+    if (FLY[cid]) { (it.cancel = it.cancel || {})[cid] = 1; it.jobs.push(cid); }
+    else { outDel(cid); delete JOBIT[cid]; it.pend--; if (!it.pend) it.net = false; }
+    scRender(); return;
+  }
   scRender();
   SC.q = SC.q.then(function(){ var lid = it.ids.pop(); if (lid) return call('delLinea', { recepcion_id:S.rec.id, id:lid }, false, true); })
     .catch(function(e){ it.error = e.message; scRender(); });
@@ -621,7 +697,7 @@ function scRender(){
   vis.forEach(function(k){ var it = SC.items[k]; tot += it.n; var dk = scDKey(it.dest);
     if (!gi[dk]) { gi[dk] = { label:scDLabel(it.dest), n:0, its:[] }; grupos.push(gi[dk]); }
     gi[dk].n += it.n; gi[dk].its.push(it); });
-  var carta = function(it){ return '<div class="card row"><div><b>'+esc(scNombre(it))+'</b><div class="mut">'+esc(it.ean)+(it.pend?' · guardando…':'')+'</div>'+
+  var carta = function(it){ return '<div class="card row"><div><b>'+esc(scNombre(it))+'</b><div class="mut">'+esc(it.ean)+(it.pend?(it.net?' · <b style="color:var(--warn)">⚠ sin enviar</b>':' · guardando…'):'')+'</div>'+
       (it.aviso?'<div class="mut" style="color:var(--warn);font-weight:600">'+esc(it.aviso)+'</div>':'')+(it.error?'<div class="mut" style="color:var(--bad);font-weight:600">'+esc(it.error)+'</div>':'')+'</div>'+
       '<div class="row" style="gap:10px"><b style="font-size:20px">×'+it.n+'</b><button class="sm" onclick="scMenos('+it.id+')">−1</button></div></div>'; };
   $('sclist').innerHTML = '<div class="bh"><span>Escaneado en esta sesión</span><span>'+tot+' un.</span></div>'+
@@ -629,8 +705,10 @@ function scRender(){
 }
 function scListo(){
   var q = SC ? SC.q : Promise.resolve(); busy(true);
-  closeScan();
-  q.then(function(){ busy(false); SC = null; vRegistrar(); }).catch(function(){ busy(false); SC = null; vRegistrar(); });
+  var fin = function(){ busy(false);
+    if (outN() && !confirm('Hay '+outN()+' escaneo(s) sin enviar porque no hay internet.\n\nQuedan guardados en este teléfono y se enviarán solos apenas haya conexión. Pero si cierras la app o apagas el teléfono antes, se perderán.\n\n¿Salir del escáner de todas formas?')) return;
+    closeScan(); SC = null; vRegistrar(); };
+  q.then(function(){ return outFlush(); }).then(fin, fin);
 }
 function escanearArt(){ scan('Escanea el artículo', function(code){ CUR.ean = code; CUR.producto = ''; CUR.talla = ''; buscarArt(true); }); }
 function buscarArt(rerender){
@@ -792,6 +870,7 @@ function vCierre(){
 }
 function tog(el, t){ var i = S.tallas.indexOf(t); if(i>=0){ S.tallas.splice(i,1); el.className=''; } else { S.tallas.push(t); el.className='on'; } }
 function cerrar(motAtr){
+  if (outN()) { showErr('Hay '+outN()+' escaneo(s) sin enviar. Espera a que se envíen (necesitas internet) antes de cerrar la guía.'); return; }
   call('cerrar', { recepcion_id:S.rec.id, foto:PHOTOS.fexh || '', fotos:(S.rec.zonas||[]).map(function(z,i){ return { zona:z.zona, foto:PHOTOS['fz'+i] || '' }; }), tallas_pendientes:S.tallas, muestra:$('mues').checked, motivo_dif:S.rec.motivoDif || '', motivo_atraso:motAtr || ($('matrsel') ? $('matrsel').value : '') })
     .then(function(r){
       if (r.need === 'motivo_atraso') {
